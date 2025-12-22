@@ -9,8 +9,8 @@ import java.util.List;
 
 public class ScoreDao {
 
-    public static void addScore(String userId, long score, String opponentId, String result) {
-        String sql = "INSERT INTO scores(user_id, score, date_time, opponent_id, result) VALUES(?, ?, ?, ?, ?)";
+    public static void addScore(String userId, long score, String opponentId, long opponentScore, String result) {
+        String sql = "INSERT INTO scores(user_id, score, date_time, opponent_id, result, opponent_score) VALUES(?, ?, ?, ?, ?, ?)";
         try (Connection conn = DatabaseManager.getConnection();
                 PreparedStatement pstmt = conn.prepareStatement(sql)) {
             pstmt.setString(1, userId);
@@ -18,6 +18,7 @@ public class ScoreDao {
             pstmt.setLong(3, System.currentTimeMillis());
             pstmt.setString(4, opponentId != null ? opponentId : "单人练习");
             pstmt.setString(5, result);
+            pstmt.setLong(6, opponentScore);
             pstmt.executeUpdate();
 
             // 同步更新用户表中的最高分
@@ -67,13 +68,44 @@ public class ScoreDao {
                 long date = rs.getLong("date_time");
                 long score = rs.getLong("score");
                 String opp = rs.getString("opponent_id");
+                long oppScore = rs.getLong("opponent_score");
                 String res = rs.getString("result");
-                history.add(String.format("时间: %tF %tT | 分数: %d | 对手: %s | 结果: %s", date, date, score, opp, res));
+
+                String oppStr = String.format("%s(%d)", opp, oppScore);
+                String dateStr = String.format("%tF %tT", date, date);
+
+                StringBuilder sb = new StringBuilder();
+                sb.append(padRight(dateStr, 21)).append("| ");
+                sb.append(padRight(String.valueOf(score), 8)).append("| ");
+                sb.append(padRight(oppStr, 20)).append("| ");
+                sb.append(res);
+
+                history.add(sb.toString());
             }
         } catch (SQLException e) {
             e.printStackTrace();
         }
         return history;
+    }
+
+    private static int getDisplayWidth(String s) {
+        if (s == null)
+            return 0;
+        int len = 0;
+        for (int i = 0; i < s.length(); i++) {
+            len += (s.charAt(i) > 255) ? 2 : 1;
+        }
+        return len;
+    }
+
+    private static String padRight(String s, int width) {
+        int current = getDisplayWidth(s);
+        StringBuilder sb = new StringBuilder(s == null ? "" : s);
+        while (current < width) {
+            sb.append(' ');
+            current++;
+        }
+        return sb.toString();
     }
 
     public static String getGlobalLeaderboard() {

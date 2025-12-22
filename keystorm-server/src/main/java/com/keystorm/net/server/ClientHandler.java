@@ -25,6 +25,8 @@ public class ClientHandler implements Runnable {
     private boolean isReady;
     @Setter
     private GameSession gameSession;
+    @Getter
+    private long score;
 
     public ClientHandler(Socket socket, KeyStormServer server) {
         this.socket = socket;
@@ -35,6 +37,7 @@ public class ClientHandler implements Runnable {
     public void run() {
         try {
             out = new ObjectOutputStream(socket.getOutputStream());
+            out.flush(); // Ensure header is sent immediately to prevent deadlock
             in = new ObjectInputStream(socket.getInputStream());
 
             while (true) {
@@ -56,8 +59,39 @@ public class ClientHandler implements Runnable {
 
         switch (p.getType()) {
             case LOGIN:
-                this.userId = p.getUserId();
-                System.out.println("玩家 " + userId + " 已登录");
+                if (com.keystorm.db.UserDao.validateUser(p.getUserId(), p.getPassword())) {
+                    this.userId = p.getUserId();
+                    Packet res = new Packet();
+                    res.setType(Packet.Type.LOGIN);
+                    res.setUserId(userId);
+                    res.setStatus(0); // 0 = Success
+                    // 还可以附带个人战绩
+                    String stats = com.keystorm.db.ScoreDao.getUserStats(userId);
+                    res.setOpponentStats(stats); // 借用字段回传，或使用专用字段
+                    send(res);
+                    System.out.println("玩家 " + userId + " 登录成功");
+                } else {
+                    Packet res = new Packet();
+                    res.setType(Packet.Type.LOGIN);
+                    res.setStatus(1); // 1 = Fail
+                    send(res);
+                    System.out.println("玩家 " + p.getUserId() + " 登录失败");
+                }
+                break;
+            case REGISTER:
+                if (com.keystorm.db.UserDao.registerUser(p.getUserId(), p.getPassword(),
+                        socket.getInetAddress().getHostAddress())) {
+                    Packet res = new Packet();
+                    res.setType(Packet.Type.REGISTER);
+                    res.setStatus(0); // Success
+                    send(res);
+                    System.out.println("新用户注册: " + p.getUserId());
+                } else {
+                    Packet res = new Packet();
+                    res.setType(Packet.Type.REGISTER);
+                    res.setStatus(1); // Fail (exists)
+                    send(res);
+                }
                 break;
             case MATCH_REQUEST:
                 server.requestMatch(this);
@@ -65,12 +99,21 @@ public class ClientHandler implements Runnable {
             case MATCH_CANCEL:
                 server.cancelMatch(this);
                 break;
+            case CREATE_ROOM:
+                server.createRoom(this);
+                break;
+            case JOIN_ROOM:
+                server.joinRoom(this, p.getRoomId());
+                break;
             case SURRENDER:
                 if (gameSession != null) {
                     gameSession.handleSurrender(this);
                 }
                 break;
             case GAME_DATA:
+                // Cache the latest score for final results
+                this.score = p.getScore();
+
                 // 转发玩家实时操作数据给对手
                 if (opponent != null) {
                     opponent.send(p);
@@ -79,6 +122,9 @@ public class ClientHandler implements Runnable {
                 if (p.getStatus() == 3 && gameSession != null) {
                     // status 3 意味着该玩家判定自己死亡/结束
                     gameSession.handleGameOver(this, false);
+                } else if (gameSession != null) {
+                    // [新增] 实时分数更新，用于处理进攻机制
+                    gameSession.onPlayerScoreUpdate(this, this.score);
                 }
                 break;
             case LEADERBOARD_REQ:
@@ -133,7 +179,7 @@ public class ClientHandler implements Runnable {
     private void close() {
         server.removeClient(this);
         if (gameSession != null) {
-            gameSession.stop();
+            gameSession.handleDisconnect(this);
         }
         try {
             if (socket != null && !socket.isClosed())

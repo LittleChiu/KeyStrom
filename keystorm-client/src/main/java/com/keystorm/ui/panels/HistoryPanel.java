@@ -8,7 +8,6 @@ import java.awt.*;
 
 /**
  * 战绩回顾面板
- * 彻底移除本地数据库操作，所有数据通过网络从服务端实时拉取
  */
 public class HistoryPanel extends JPanel {
     private JTextArea historyArea;
@@ -33,8 +32,21 @@ public class HistoryPanel extends JPanel {
         backBtn.addActionListener(e -> WindowManager.getInstance().showLobby(currentUser));
         add(backBtn, BorderLayout.SOUTH);
 
+        // 设置网络回调
+        setupNetwork();
         // 发送同步请求
         requestHistory();
+    }
+
+    private void setupNetwork() {
+        com.keystorm.net.NetworkManager.getInstance().setCallbacks(packet -> {
+            if (packet.getType() == com.keystorm.net.Packet.Type.HISTORY_RES) {
+                // Server reuses userId field for history content
+                updateHistoryContent(packet.getUserId());
+            }
+        }, status -> {
+            // Optional: handle connection status
+        });
     }
 
     private void requestHistory() {
@@ -53,7 +65,7 @@ public class HistoryPanel extends JPanel {
                 historyArea.setText("--- 暂无对战记录 ---");
             } else {
                 StringBuilder sb = new StringBuilder();
-                sb.append(String.format("%-20s | %-10s | %-15s | %-8s\n", "对战时间", "得分", "对手", "结果"));
+                sb.append("对战时间             | 得分    | 对手                | 结果\n");
                 sb.append("------------------------------------------------------------------\n");
                 sb.append(content);
                 historyArea.setText(sb.toString());

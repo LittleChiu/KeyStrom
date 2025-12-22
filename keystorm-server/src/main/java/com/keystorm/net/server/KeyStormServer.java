@@ -19,6 +19,81 @@ public class KeyStormServer {
     private final List<ClientHandler> clients = new CopyOnWriteArrayList<>();
     private final List<ClientHandler> matchmakingQueue = Collections.synchronizedList(new ArrayList<>());
     private final List<GameSession> activeSessions = new CopyOnWriteArrayList<>();
+    private final java.util.Map<String, ClientHandler> rooms = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public synchronized void createRoom(ClientHandler host) {
+        // 若已经在匹配队列或已有房间，先清理
+        matchmakingQueue.remove(host);
+
+        String roomId = generateRoomId();
+        while (rooms.containsKey(roomId)) {
+            roomId = generateRoomId();
+        }
+        rooms.put(roomId, host);
+
+        System.out.println("玩家 " + host.getUserId() + " 创建了房间: " + roomId);
+
+        Packet p = new Packet();
+        p.setType(Packet.Type.ROOM_CREATED);
+        p.setRoomId(roomId);
+        host.send(p);
+    }
+
+    public synchronized void joinRoom(ClientHandler guest, String roomId) {
+        ClientHandler host = rooms.get(roomId);
+        if (host == null) {
+            Packet p = new Packet();
+            p.setType(Packet.Type.JOIN_FAILED);
+            p.setRoomId("房间不存在");
+            guest.send(p);
+            return;
+        }
+
+        if (host == guest) {
+            Packet p = new Packet();
+            p.setType(Packet.Type.JOIN_FAILED);
+            p.setRoomId("不能加入自己创建的房间");
+            guest.send(p);
+            return;
+        }
+
+        rooms.remove(roomId); // 匹配成功，移除房间
+        System.out.println("玩家 " + guest.getUserId() + " 加入了房间 " + roomId + ", 对手: " + host.getUserId());
+
+        // 匹配逻辑复用 tryMatch 里的部分逻辑，抽出 startSession 方法
+        startSession(host, guest);
+    }
+
+    private void startSession(ClientHandler p1, ClientHandler p2) {
+        p1.setOpponent(p2);
+        p2.setOpponent(p1);
+
+        Packet res1 = new Packet();
+        res1.setType(Packet.Type.MATCH_FOUND);
+        res1.setUserId(p2.getUserId());
+        p1.send(res1);
+
+        Packet res2 = new Packet();
+        res2.setType(Packet.Type.MATCH_FOUND);
+        res2.setUserId(p1.getUserId());
+        p2.send(res2);
+
+        GameSession session = new GameSession(p1, p2);
+        p1.setGameSession(session);
+        p2.setGameSession(session);
+        activeSessions.add(session);
+    }
+
+    private String generateRoomId() {
+        // 生成4位大写字母 数字 ID
+        String chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        StringBuilder sb = new StringBuilder();
+        java.util.Random rnd = new java.util.Random();
+        for (int i = 0; i < 4; i++) {
+            sb.append(chars.charAt(rnd.nextInt(chars.length())));
+        }
+        return sb.toString();
+    }
 
     public void start() {
         com.keystorm.db.DatabaseManager.setStrategy(new MySQLStrategy());
@@ -63,6 +138,19 @@ public class KeyStormServer {
             matchmakingQueue.remove(handler);
             System.out.println("玩家 " + handler.getUserId() + " 取消了匹配");
         }
+
+        // 检查并销毁玩家创建的房间
+        String roomIdToRemove = null;
+        for (java.util.Map.Entry<String, ClientHandler> entry : rooms.entrySet()) {
+            if (entry.getValue() == handler) {
+                roomIdToRemove = entry.getKey();
+                break;
+            }
+        }
+        if (roomIdToRemove != null) {
+            rooms.remove(roomIdToRemove);
+            System.out.println("玩家 " + handler.getUserId() + " 销毁了房间 " + roomIdToRemove);
+        }
     }
 
     private void tryMatch() {
@@ -72,28 +160,7 @@ public class KeyStormServer {
                 ClientHandler p2 = matchmakingQueue.remove(0);
 
                 System.out.println("成功匹配: " + p1.getUserId() + " vs " + p2.getUserId());
-
-                // 通知双方匹配成功
-                p1.setOpponent(p2);
-                p2.setOpponent(p1);
-
-                Packet res1 = new Packet();
-                res1.setType(Packet.Type.MATCH_FOUND);
-                res1.setUserId(p2.getUserId()); // 发送对手昵称
-                p1.send(res1);
-
-                Packet res2 = new Packet();
-                res2.setType(Packet.Type.MATCH_FOUND);
-                res2.setUserId(p1.getUserId());
-                p2.send(res2);
-
-                // 启动新的对战会话
-                GameSession session = new GameSession(p1, p2);
-                p1.setGameSession(session);
-                p2.setGameSession(session);
-                activeSessions.add(session);
-                // 移除 session.start()，改为等待 Ready 触发
-                // session.start();
+                startSession(p1, p2);
             }
         }
     }

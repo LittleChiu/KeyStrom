@@ -3,6 +3,7 @@ package com.keystorm.ui;
 import com.keystorm.ui.panels.GamePanel;
 import com.keystorm.ui.panels.LobbyPanel;
 import com.keystorm.ui.panels.HistoryPanel;
+import com.keystorm.ui.panels.LoginPanel;
 import com.keystorm.core.model.User;
 
 import lombok.Getter;
@@ -30,10 +31,13 @@ public class WindowManager {
         mainContainer = new JPanel(cardLayout);
         frame.add(mainContainer);
 
-        // 初始化时直接加载大厅
-        mainContainer.add(new LobbyPanel(), "LOBBY");
-        cardLayout.show(mainContainer, "LOBBY");
-        // GamePanel will be added dynamically when starting game to ensure fresh state
+        // 初始化时加载各个面板
+        // 初始化时加载各个面板
+        mainContainer.add(new LoginPanel(), "LOGIN");
+        // mainContainer.add(new LobbyPanel(), "LOBBY"); // Lazy load in showLobby
+
+        // 默认显示登录界面
+        cardLayout.show(mainContainer, "LOGIN");
     }
 
     public static WindowManager getInstance() {
@@ -44,21 +48,28 @@ public class WindowManager {
     }
 
     public void showLogin() {
-        // 由于 LoginPanel 已删除，此方法不再有意义，或重定向到大厅
-        cardLayout.show(mainContainer, "LOBBY");
+        cardLayout.show(mainContainer, "LOGIN");
         frame.setVisible(true);
     }
 
     public void showLobby(User user) {
         this.currentUser = user;
-        cardLayout.show(mainContainer, "LOBBY");
-        // 自动重置大厅状态（按钮可用性等）
+
+        LobbyPanel lobby = null;
         for (java.awt.Component c : mainContainer.getComponents()) {
             if (c instanceof LobbyPanel) {
-                ((LobbyPanel) c).resetState();
+                lobby = (LobbyPanel) c;
                 break;
             }
         }
+
+        if (lobby == null) {
+            lobby = new LobbyPanel();
+            mainContainer.add(lobby, "LOBBY");
+        }
+
+        lobby.resetState();
+        cardLayout.show(mainContainer, "LOBBY");
     }
 
     public void showHistory(User user) {
@@ -67,15 +78,21 @@ public class WindowManager {
         cardLayout.show(mainContainer, "HISTORY");
     }
 
-    public void startGame(User user) {
+    public void startGame(User user, boolean isSolo) {
         this.currentUser = user; // Ensure user is set
-        GamePanel gamePanel = new GamePanel(currentUser);
+        GamePanel gamePanel = new GamePanel(currentUser, isSolo);
         mainContainer.add(gamePanel, "GAME");
         cardLayout.show(mainContainer, "GAME");
         // Don't start immediately if networked?
         // GamePanel should handle "Ready" phase.
         gamePanel.initGame();
         gamePanel.requestFocusInWindow();
+    }
+
+    // Overload for backward compatibility (defaults to network check logic, but we
+    // prefer explicit)
+    public void startGame(User user) {
+        startGame(user, false);
     }
 
     // Getter and Setter are provided by Lombok

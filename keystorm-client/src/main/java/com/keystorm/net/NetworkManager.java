@@ -42,24 +42,34 @@ public class NetworkManager {
     private ServerSocket serverSocket; // Keep reference to close it
 
     // 中心服务器连接逻辑
-    public void connectToServer(String ip, String userId) {
+    public void connect(String ip, int port, Runnable onSuccess, Consumer<String> onFailure) {
         new Thread(() -> {
             close(); // 确保先清理旧连接和流
             try {
-                updateStatus("正在连接到中心服务器 " + ip + "...");
-                socket = new Socket(ip, 8888);
+                updateStatus("正在连接到 " + ip + ":" + port + "...");
+                socket = new Socket(ip, port);
                 updateStatus("已连接到服务器");
                 setupStreams();
-
-                // 连接成功后立即发送登录包
-                Packet loginPacket = new Packet();
-                loginPacket.setType(Packet.Type.LOGIN);
-                loginPacket.setUserId(userId);
-                sendPacket(loginPacket);
+                if (onSuccess != null) {
+                    onSuccess.run();
+                }
             } catch (Exception e) {
                 updateStatus("连接失败: " + e.getMessage());
+                if (onFailure != null) {
+                    onFailure.accept(e.getMessage());
+                }
             }
         }).start();
+    }
+
+    public void connectToServer(String ip, String userId) {
+        connect(ip, 8888, () -> {
+            // 连接成功后立即发送登录包 (Legacy support, maybe unused now)
+            Packet loginPacket = new Packet();
+            loginPacket.setType(Packet.Type.LOGIN);
+            loginPacket.setUserId(userId);
+            sendPacket(loginPacket);
+        }, null);
     }
 
     // 移除原有的 startServer 逻辑，改为统一连接模式
@@ -89,6 +99,7 @@ public class NetworkManager {
     private void setupStreams() {
         try {
             out = new ObjectOutputStream(socket.getOutputStream());
+            out.flush(); // Ensure header is sent
             in = new ObjectInputStream(socket.getInputStream());
             isRunning = true;
 
@@ -102,20 +113,29 @@ public class NetworkManager {
     }
 
     private void listenLoop() {
+        System.out.println("NetworkManager: Listen thread started.");
         while (isRunning && !socket.isClosed()) {
             try {
                 Object obj = in.readObject();
                 if (obj instanceof Packet) {
+                    Packet p = (Packet) obj;
+                    System.out.println("NetworkManager received: " + p.getType());
                     if (onPacketReceived != null) {
-                        onPacketReceived.accept((Packet) obj);
+                        onPacketReceived.accept(p);
+                    } else {
+                        System.err.println("NetworkManager: Warning - No packet handler set!");
                     }
                 }
             } catch (Exception e) {
-                updateStatus("连接已断开");
+                if (isRunning) { // Only log if we expect it to be running
+                    System.err.println("NetworkManager listen error: " + e.getMessage());
+                    updateStatus("连接断开: " + e.getMessage());
+                }
                 close();
                 break;
             }
         }
+        System.out.println("NetworkManager: Listen thread stopped.");
     }
 
     public synchronized void sendPacket(Packet packet) {

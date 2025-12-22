@@ -80,18 +80,76 @@ public class GameEngine {
                 if (!isRunning)
                     break;
 
-                int count = GameConfig.WORDS_PER_SPAWN_MIN
-                        + (int) (Math.random() * (GameConfig.WORDS_PER_SPAWN_MAX - GameConfig.WORDS_PER_SPAWN_MIN + 1));
+                int count;
+                // 前1000分只生成单个单词，降低难度
+                if (score < 1000) {
+                    count = 1;
+                } else {
+                    count = GameConfig.WORDS_PER_SPAWN_MIN
+                            + (int) (Math.random()
+                                    * (GameConfig.WORDS_PER_SPAWN_MAX - GameConfig.WORDS_PER_SPAWN_MIN + 1));
+                }
+
+                // 尝试生成无重叠的单词
                 for (int i = 0; i < count; i++) {
                     WordEntity word = wordGenerator.generateWord();
                     if (word != null) {
-                        activeWords.add(word);
+                        if (adjustPositionToAvoidCollision(word)) {
+                            activeWords.add(word);
+                        }
                     }
                 }
             } catch (InterruptedException e) {
                 break;
             }
         }
+    }
+
+    // 尝试调整位置以避免重叠，尝试失败则返回 false
+    private boolean adjustPositionToAvoidCollision(WordEntity newWord) {
+        int maxRetries = 15;
+        // 增大估算宽度 (24px per char) 和 Padding
+        int estimatedWidth = newWord.getText().length() * 24;
+
+        synchronized (activeWords) {
+            for (int attempt = 0; attempt < maxRetries; attempt++) {
+                boolean collision = false;
+                // 检查与现有单词的碰撞
+                for (WordEntity other : activeWords) {
+                    // 只检查屏幕上方的单词; 增加判定范围，避免视觉上虽然已经落下但依然感觉拥挤
+                    if (other.getY() > 200)
+                        continue;
+
+                    int otherWidth = other.getText().length() * 24;
+
+                    // 检查水平投影是否重叠
+                    if (isOverlapping(newWord.getX(), estimatedWidth, other.getX(), otherWidth)) {
+                        collision = true;
+                        break;
+                    }
+                }
+
+                if (!collision)
+                    return true; // 找到有效位置
+
+                // 碰撞了 随机重置 X 坐标再试
+                double minX = 20;
+                double maxX = GameConfig.SCREEN_WIDTH - estimatedWidth - 20;
+                if (maxX > minX) {
+                    double newX = minX + Math.random() * (maxX - minX);
+                    newWord.setX(newX);
+                } else {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean isOverlapping(double x1, int w1, double x2, int w2) {
+        // 增大 Padding
+        int padding = 50;
+        return x1 < x2 + w2 + padding && x1 + w1 + padding > x2;
     }
 
     private void gameLoop() {
@@ -101,7 +159,7 @@ public class GameEngine {
             update();
 
             long elapsed = System.currentTimeMillis() - startTime;
-            long wait = 16 - elapsed; // 目标帧率为 60 FPS (1000ms / 60 ≈ 16ms)
+            long wait = 16 - elapsed; // 目标帧率为 60 FPS
 
             if (wait > 0) {
                 try {
